@@ -17,6 +17,7 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
             PradCompareSelect(coordinator, "porownanie_a", "porównanie – miesiąc A"),
             PradCompareSelect(coordinator, "porownanie_b", "porównanie – miesiąc B"),
             PradInvoiceMonthSelect(coordinator),
+            PradViewMonthSelect(coordinator),
         ]
     )
 
@@ -79,3 +80,24 @@ class PradInvoiceMonthSelect(PradEntity, SelectEntity):
 
     async def async_select_option(self, option: str) -> None:
         self.coordinator.select_invoice_month(option)
+
+
+class PradViewMonthSelect(PradEntity, SelectEntity):
+    """Month shown on the main dashboard view (in memory; defaults to the current month)."""
+
+    _attr_icon = "mdi:calendar-month"
+
+    def __init__(self, coordinator: PradCoordinator) -> None:
+        super().__init__(coordinator, "select", "miesiac")
+        self._attr_name = f"{NAME_PREFIX}miesiąc"
+
+    @property
+    def options(self) -> list[str]:
+        return self.coordinator.view_months()
+
+    @property
+    def current_option(self) -> str:
+        return self.coordinator.selected_view_month()
+
+    async def async_select_option(self, option: str) -> None:
+        self.coordinator.select_view_month(option)

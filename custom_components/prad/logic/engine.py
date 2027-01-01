@@ -26,7 +26,7 @@ from .zones import (
 
 _ZERO = Decimal(0)
 _MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
-KEEP_DAYS = 45
+KEEP_DAYS = 400
 KEEP_WEATHER_DAYS = 400
 KEEP_MARKS_HOURS = 48
 FORECAST_DAYS = 7
@@ -433,10 +433,15 @@ class Engine:
         )
         return Snapshot(s, totals, counters)
 
+    def month_snapshot(self, month: str, pricing: Pricing, storage_before_cross: bool) -> Snapshot:
+        if month in self.state.pending:
+            counters = copy.deepcopy(self.state.pending[month].counters)
+        else:
+            counters = copy.deepcopy(self.state.months.get(month, Counters()))
+        return self._snapshot(month, counters, pricing, storage_before_cross)
+
     def current_snapshot(self, now: datetime, pricing: Pricing, storage_before_cross: bool) -> Snapshot:
-        m = month_key(now)
-        counters = copy.deepcopy(self.state.months.get(m, Counters()))
-        return self._snapshot(m, counters, pricing, storage_before_cross)
+        return self.month_snapshot(month_key(now), pricing, storage_before_cross)
 
     def forecast_snapshot(
         self, now: datetime, pricing: Pricing, storage_before_cross: bool
