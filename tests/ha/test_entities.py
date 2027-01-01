@@ -379,3 +379,118 @@ async def test_fuse_name_has_no_owner_hardware(hass, freezer):
     freezer.move_to("2026-11-23 09:30:00+01:00")
     await _setup_entry(hass)
     assert hass.states.get("number.prad_bezpiecznik_siec").name == "Prąd – bezpiecznik odczytu licznika sieci"
+
+
+async def test_view_month_unrecorded_attributes():
+    from custom_components.prad.sensor import PradViewCost, PradViewDays
+
+    assert "odbiorniki" in PradViewCost._unrecorded_attributes
+    assert "dni" in PradViewDays._unrecorded_attributes
+
+
+async def test_view_month_selector_and_buttons_switch_charts(hass, freezer):
+    from decimal import Decimal
+
+    from custom_components.prad.logic.state import Counters
+
+    freezer.move_to("2026-11-23 09:30:00+01:00")
+    entry = await _setup_entry(
+        hass, {"consumers": [{"name": "Sauna", "entity_id": "sensor.test_sauna"}]}
+    )
+    c = entry.runtime_data
+    state = c.engine.state
+    state.history.append(
+        _row(
+            "2026-09",
+            koszt_droga=Decimal("40.00"),
+            koszt_tania=Decimal("10.00"),
+            oplaty_stale=Decimal("5.00"),
+            koszt_netto=Decimal("44.72"),
+            koszt_razem=Decimal("55.00"),
+            zuzycie_domu=200.0,
+            reszta=180.0,
+            consumers={"sauna": 20.0},
+            consumers_missing={"sauna": 2},
+        )
+    )
+    state.history.append(
+        _row(
+            "2026-10",
+            koszt_droga=Decimal("80.00"),
+            koszt_tania=Decimal("20.00"),
+            oplaty_stale=Decimal("10.00"),
+            koszt_netto=Decimal("89.43"),
+            koszt_razem=Decimal("110.00"),
+            invoice=Decimal("105.00"),
+            zuzycie_domu=300.0,
+            reszta=270.0,
+            consumers={"sauna": 30.0},
+        )
+    )
+    state.last_closed = "2026-10"
+    state.months["2026-11"] = Counters(import_peak=50.0, pv=40.0, consumers={"sauna": 12.5})
+    state.days["2026-10-05"] = Counters(import_peak=8.0, import_offpeak=2.0, pv=10.0)
+    state.days["2026-10-12"] = Counters(import_peak=6.0, import_offpeak=1.0, pv=5.0)
+    state.days["2026-11-22"] = Counters(import_peak=4.0, import_offpeak=3.0, pv=6.0)
+    state.weather["2026-10-05"] = {"temp": 11.2}
+    state.weather["2026-11-22"] = {"temp": 3.5}
+    c.async_update_listeners()
+    await hass.async_block_till_done()
+
+    sel = hass.states.get("select.prad_miesiac")
+    assert sel.state == "2026-11"
+    assert sel.attributes["options"] == ["2026-11", "2026-10", "2026-09"]
+
+    # Default view: current month (2026-11)
+    assert hass.states.get("sensor.prad_widok_dni").state == "2026-11"
+    dni = hass.states.get("sensor.prad_widok_dni").attributes["dni"]
+    assert len(dni) == 1 and dni[0]["dzien"] == "2026-11-22" and dni[0]["nr"] == 22
+    assert dni[0]["temp"] == pytest.approx(3.5)
+    koszt = hass.states.get("sensor.prad_widok_koszt")
+    assert koszt.attributes["biezacy"] is True
+    assert koszt.attributes["zamkniety"] is False
+    assert koszt.attributes["odbiorniki"][0]["kwh"] == pytest.approx(12.5)
+    assert float(koszt.state) == pytest.approx(float(hass.states.get("sensor.prad_mc_koszt").state))
+
+    # Press Previous button -> switches to 2026-10
+    await hass.services.async_call("button", "press", {"entity_id": "button.prad_miesiac_poprzedni"}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get("select.prad_miesiac").state == "2026-10"
+    assert float(hass.states.get("sensor.prad_widok_koszt").state) == pytest.approx(110.0)
+    assert float(hass.states.get("sensor.prad_widok_koszt_droga").state) == pytest.approx(80.0)
+    assert float(hass.states.get("sensor.prad_widok_koszt_tania").state) == pytest.approx(20.0)
+    assert float(hass.states.get("sensor.prad_widok_oplaty_stale").state) == pytest.approx(10.0)
+    koszt_10 = hass.states.get("sensor.prad_widok_koszt")
+    assert koszt_10.attributes["biezacy"] is False
+    assert koszt_10.attributes["zamkniety"] is True
+    assert koszt_10.attributes["faktura"] == pytest.approx(105.0)
+    assert koszt_10.attributes["roznica_faktura"] == pytest.approx(5.0)
+    assert koszt_10.attributes["odbiorniki"][0]["kwh"] == pytest.approx(30.0)
+    dni_10 = hass.states.get("sensor.prad_widok_dni")
+    assert dni_10.state == "2026-10"
+    assert [d["nr"] for d in dni_10.attributes["dni"]] == [5, 12]
+    assert dni_10.attributes["dni"][0]["temp"] == pytest.approx(11.2)
+
+    # Press Previous again -> 2026-09 (no daily data saved -> empty list)
+    await hass.services.async_call("button", "press", {"entity_id": "button.prad_miesiac_poprzedni"}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get("select.prad_miesiac").state == "2026-09"
+    assert float(hass.states.get("sensor.prad_widok_koszt").state) == pytest.approx(55.0)
+    assert hass.states.get("sensor.prad_widok_dni").attributes["dni"] == []
+    assert hass.states.get("sensor.prad_widok_dni").attributes["liczba_dni"] == 0
+
+    # Press Previous at oldest month -> stays on 2026-09
+    await hass.services.async_call("button", "press", {"entity_id": "button.prad_miesiac_poprzedni"}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get("select.prad_miesiac").state == "2026-09"
+
+    # Press Next -> back to 2026-10, select 2026-11 directly -> follows current again
+    await hass.services.async_call("button", "press", {"entity_id": "button.prad_miesiac_nastepny"}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get("select.prad_miesiac").state == "2026-10"
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": "select.prad_miesiac", "option": "2026-11"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("select.prad_miesiac").state == "2026-11"
+    assert c.view_month is None

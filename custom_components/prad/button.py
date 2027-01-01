@@ -12,7 +12,13 @@ from .services import async_store_invoice
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
     coordinator: PradCoordinator = entry.runtime_data
-    async_add_entities([PradSaveInvoiceButton(coordinator)])
+    async_add_entities(
+        [
+            PradSaveInvoiceButton(coordinator),
+            PradStepMonthButton(coordinator, "miesiac_poprzedni", "poprzedni miesiąc", "mdi:chevron-left", -1),
+            PradStepMonthButton(coordinator, "miesiac_nastepny", "następny miesiąc", "mdi:chevron-right", 1),
+        ]
+    )
 
 
 class PradSaveInvoiceButton(PradEntity, ButtonEntity):
@@ -42,3 +48,18 @@ class PradSaveInvoiceButton(PradEntity, ButtonEntity):
             raise
         # Saved: the form moves on to the next month without an invoice.
         coordinator.clear_invoice_draft()
+
+
+class PradStepMonthButton(PradEntity, ButtonEntity):
+    """Step the dashboard month selector backward (-1) or forward (+1)."""
+
+    def __init__(
+        self, coordinator: PradCoordinator, key: str, name: str, icon: str, delta: int
+    ) -> None:
+        super().__init__(coordinator, "button", key)
+        self._attr_name = f"{NAME_PREFIX}{name}"
+        self._attr_icon = icon
+        self._delta = delta
+
+    async def async_press(self) -> None:
+        self.coordinator.step_view_month(self._delta)

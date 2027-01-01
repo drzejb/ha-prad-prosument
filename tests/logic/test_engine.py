@@ -334,13 +334,18 @@ def test_consumer_and_pv_hours_are_summed():
 def test_on_tick_trims_days_weather_and_marks():
     e = engine()
     now = dt(2026, 11, 23, 10, 0, 10)
-    e.state.days = {"2026-09-01": Counters(), "2026-10-09": Counters(), "2026-10-10": Counters(), "2026-11-22": Counters()}
+    e.state.days = {
+        "2024-01-01": Counters(),
+        "2025-10-19": Counters(),
+        "2025-10-20": Counters(),
+        "2026-11-22": Counters(),
+    }
     e.state.weather = {"2024-01-01": {"temp": 1.0}, "2025-10-20": {"temp": 1.0}, "2026-11-22": {"temp": 1.0}}
     old = (now - timedelta(hours=60)).replace(minute=0, second=0).isoformat()
     e.state.months["2026-11"] = Counters(missing_marks=[f"sauna|{old}"], missing_hours={"sauna": 1})
     e.on_tick(now, (1.0, 0.0), None, {}, LIM, T)
-    assert "2026-09-01" not in e.state.days and "2026-10-09" not in e.state.days
-    assert "2026-10-10" in e.state.days and "2026-11-22" in e.state.days
+    assert "2024-01-01" not in e.state.days and "2025-10-19" not in e.state.days
+    assert "2025-10-20" in e.state.days and "2026-11-22" in e.state.days
     assert "2024-01-01" not in e.state.weather and "2025-10-20" in e.state.weather
     assert all(not mk.startswith("sauna|") for mk in e.state.months["2026-11"].missing_marks)
     assert e.state.months["2026-11"].missing_hours["sauna"] == 1

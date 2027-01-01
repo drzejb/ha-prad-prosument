@@ -156,6 +156,8 @@ class PradCoordinator(DataUpdateCoordinator[None]):
         # Invoice form draft (select + number + button); in memory only, never stored.
         self.invoice_month: str | None = None
         self.invoice_amount: Decimal | None = None
+        # Selected month for the dashboard "Rachunek" view; None follows the current calendar month.
+        self.view_month: str | None = None
 
     async def _async_update_data(self) -> None:
         return None
@@ -570,3 +572,38 @@ class PradCoordinator(DataUpdateCoordinator[None]):
         base = Path(self.hass.config.path(CSV_DIR))
         csvio.append_month_row(base / CSV_MONTHS, row)
         csvio.append_consumer_rows(base / CSV_CONSUMERS, row)
+
+    # ----------------------------------------------------------- view month
+
+    def view_months(self, now: datetime | None = None) -> list[str]:
+        """All selectable months (current, open, pending, closed), newest first."""
+        state = self.engine.state
+        current = month_key(now or dt_util.now())
+        months = {current, *state.months, *state.pending, *(row.month for row in state.history)}
+        return sorted(months, reverse=True)
+
+    def selected_view_month(self, now: datetime | None = None) -> str:
+        """Selected month for the dashboard view (defaults to the current calendar month)."""
+        now = now or dt_util.now()
+        months = self.view_months(now)
+        if self.view_month is not None and self.view_month in months:
+            return self.view_month
+        return month_key(now)
+
+    def select_view_month(self, month: str, now: datetime | None = None) -> None:
+        now = now or dt_util.now()
+        months = self.view_months(now)
+        if month not in months:
+            raise ValueError(f"Nieznany miesiąc: {month}")
+        self.view_month = None if month == month_key(now) else month
+        self.async_update_listeners()
+
+    def step_view_month(self, delta: int, now: datetime | None = None) -> None:
+        """Step the selected month by `delta` (-1 = older/previous, +1 = newer/next)."""
+        now = now or dt_util.now()
+        months = self.view_months(now)
+        current = self.selected_view_month(now)
+        idx = months.index(current) if current in months else 0
+        target = max(0, min(len(months) - 1, idx - delta))
+        if target != idx:
+            self.select_view_month(months[target], now)

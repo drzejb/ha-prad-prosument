@@ -10,25 +10,67 @@ views:
     sections:
       - type: grid
         cards:
+          - type: button
+            entity: button.prad_miesiac_poprzedni
+            name: Poprzedni miesiąc
+            icon: mdi:chevron-left
+            show_name: false
+            icon_height: 28px
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target:
+                entity_id: button.prad_miesiac_poprzedni
+            grid_options: { columns: 2, rows: 1 }
+          - type: entities
+            entities:
+              - entity: select.prad_miesiac
+                name: Miesiąc
+            grid_options: { columns: 8, rows: 1 }
+          - type: button
+            entity: button.prad_miesiac_nastepny
+            name: Następny miesiąc
+            icon: mdi:chevron-right
+            show_name: false
+            icon_height: 28px
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target:
+                entity_id: button.prad_miesiac_nastepny
+            grid_options: { columns: 2, rows: 1 }
           - type: tile
-            entity: sensor.prad_mc_koszt
-            name: Do zapłaty w tym miesiącu
+            entity: sensor.prad_widok_koszt
+            name: Koszt (model)
             icon: mdi:cash-multiple
             grid_options: { columns: 6 }
-          - type: tile
-            entity: sensor.prad_mc_prognoza
-            name: Prognoza na koniec miesiąca
-            icon: mdi:crystal-ball
+          - type: markdown
             grid_options: { columns: 6 }
+            content: |-
+              {% set k = 'sensor.prad_widok_koszt' -%}
+              {% set biezacy = state_attr(k, 'biezacy') -%}
+              {% set prognoza = state_attr(k, 'prognoza') -%}
+              {% set faktura = state_attr(k, 'faktura') -%}
+              {% set roznica = state_attr(k, 'roznica_faktura') -%}
+              {% if biezacy -%}
+              **Prognoza na koniec miesiąca**
+              {{ ('%.2f zł' | format(prognoza | float)) if prognoza is not none else '–' }}
+              {% elif faktura is not none -%}
+              **Faktura ({{ state_attr(k, 'miesiac') }})**
+              {{ '%.2f zł' | format(faktura | float) }} ({{ '%+.2f zł' | format(roznica | float) }})
+              {% else -%}
+              **Faktura ({{ state_attr(k, 'miesiac') }})**
+              brak wpisu
+              {%- endif %}
           - type: custom:apexcharts-card
             header: { show: true, title: Z czego się składa }
             chart_type: donut
             series:
-              - entity: sensor.prad_mc_koszt_droga
+              - entity: sensor.prad_widok_koszt_droga
                 name: Strefa droga / całodobowa
-              - entity: sensor.prad_mc_koszt_tania
+              - entity: sensor.prad_widok_koszt_tania
                 name: Strefa tania
-              - entity: sensor.prad_mc_oplaty_stale
+              - entity: sensor.prad_widok_oplaty_stale
                 name: Opłaty stałe
           - type: markdown
             content: |-
@@ -55,6 +97,30 @@ views:
             header: { show: true, title: Dzień po dniu }
             graph_span: 31d
             span: { start: month }
+            apex_config:
+              xaxis:
+                labels:
+                  formatter: |
+                    EVAL:function(val, ts) {
+                      const t = typeof ts === 'number' ? ts : val;
+                      if (typeof t !== 'number' || isNaN(t)) return '';
+                      const s = new Date();
+                      s.setDate(1);
+                      s.setHours(0, 0, 0, 0);
+                      const day = Math.floor((t - s.getTime() + 7200000) / 86400000) + 1;
+                      return day >= 1 && day <= 31 ? String(day) : '';
+                    }
+              tooltip:
+                x:
+                  formatter: |
+                    EVAL:function(ts) {
+                      if (typeof ts !== 'number' || isNaN(ts)) return '';
+                      const s = new Date();
+                      s.setDate(1);
+                      s.setHours(0, 0, 0, 0);
+                      const day = Math.floor((ts - s.getTime() + 7200000) / 86400000) + 1;
+                      return 'Dzień ' + day;
+                    }
             yaxis:
               - id: kwh
                 decimals: 0
@@ -62,43 +128,58 @@ views:
                 opposite: true
                 decimals: 0
             series:
-              - entity: sensor.prad_dni
+              - entity: sensor.prad_widok_dni
                 name: Pobór droga / całodobowa
                 type: column
                 yaxis_id: kwh
                 data_generator: |
-                  return entity.attributes.dni.map(d => [new Date(d.dzien + 'T12:00:00').getTime(), d.pobor_droga]);
-              - entity: sensor.prad_dni
+                  const s = new Date(start);
+                  return (entity.attributes.dni || []).map(d => [new Date(s.getFullYear(), s.getMonth(), d.nr, 12, 0, 0).getTime(), d.pobor_droga]);
+              - entity: sensor.prad_widok_dni
                 name: Pobór tania
                 type: column
                 yaxis_id: kwh
                 data_generator: |
-                  return entity.attributes.dni.map(d => [new Date(d.dzien + 'T12:00:00').getTime(), d.pobor_tania]);
-              - entity: sensor.prad_dni
+                  const s = new Date(start);
+                  return (entity.attributes.dni || []).map(d => [new Date(s.getFullYear(), s.getMonth(), d.nr, 12, 0, 0).getTime(), d.pobor_tania]);
+              - entity: sensor.prad_widok_dni
                 name: PV wprost
                 type: column
                 yaxis_id: kwh
                 data_generator: |
-                  return entity.attributes.dni.filter(d => d.autokonsumpcja !== null).map(d => [new Date(d.dzien + 'T12:00:00').getTime(), d.autokonsumpcja]);
-              - entity: sensor.prad_dni
+                  const s = new Date(start);
+                  return (entity.attributes.dni || []).filter(d => d.autokonsumpcja !== null).map(d => [new Date(s.getFullYear(), s.getMonth(), d.nr, 12, 0, 0).getTime(), d.autokonsumpcja]);
+              - entity: sensor.prad_widok_dni
                 name: Temperatura
                 type: line
                 extend_to: false
                 yaxis_id: temp
                 unit: °C
                 data_generator: |
-                  return entity.attributes.dni.filter(d => d.temp !== null).map(d => [new Date(d.dzien + 'T12:00:00').getTime(), d.temp]);
+                  const s = new Date(start);
+                  return (entity.attributes.dni || []).filter(d => d.temp !== null).map(d => [new Date(s.getFullYear(), s.getMonth(), d.nr, 12, 0, 0).getTime(), d.temp]);
           - type: markdown
-            title: Na co idzie prąd w tym miesiącu
+            title: Na co idzie prąd
             content: |-
+              {% set k = 'sensor.prad_widok_koszt' -%}
+              {% set m = state_attr(k, 'miesiac') -%}
+              {% set odb = state_attr(k, 'odbiorniki') or [] -%}
+              {% set reszta = state_attr(k, 'reszta') -%}
+              {% set dom = state_attr(k, 'zuzycie_domu') -%}
+              {% if state_attr('sensor.prad_widok_dni', 'liczba_dni') == 0 and state_attr(k, 'zamkniety') -%}
+              *Brak zapisanych danych dziennych dla {{ m }} – uruchom `prad.inicjuj`, aby odtworzyć wykres „Dzień po dniu”.*
+
+              {% endif -%}
+              **Miesiąc:** {{ m }}
+
               | Odbiornik | kWh | |
               |---|---:|---|
-              {% for s in states.sensor | selectattr('entity_id', 'search', '^sensor\.prad_mc_odb_') -%}
-              | {{ s.name | replace('Prąd – ', '') | replace(' w tym miesiącu', '') }} | {{ s.state | float(0) | round(1) }} | {{ 'brak danych: ' ~ s.attributes.godziny_bez_danych ~ ' h' if s.attributes.godziny_bez_danych else '' }} |
+              {% for o in odb -%}
+              | {{ o.nazwa }} | {{ o.kwh | float(0) | round(1) }} | {{ 'brak danych: ' ~ o.godziny_bez_danych ~ ' h' if o.godziny_bez_danych else '' }} |
               {% endfor -%}
-              {% if states('sensor.prad_mc_reszta') not in ('unknown', 'unavailable') -%}
-              | Reszta domu | {{ states('sensor.prad_mc_reszta') | float(0) | round(1) }} | |
-              | **Zużycie domu** | **{{ states('sensor.prad_mc_zuzycie_domu') | float(0) | round(1) }}** | |
+              {% if reszta is not none -%}
+              | Reszta domu | {{ reszta | float(0) | round(1) }} | |
+              | **Zużycie domu** | **{{ dom | float(0) | round(1) }}** | |
               {%- endif %}
           - type: markdown
             title: Ostatnie miesiące

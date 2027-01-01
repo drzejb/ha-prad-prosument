@@ -21,7 +21,7 @@ from .logic import climate
 from .logic.amounts import Totals, price_now_gross
 from .logic.state import Counters
 from .logic.tariff import next_change
-from .logic.zones import TZ, day_key, month_key, month_start, zone_at
+from .logic.zones import TZ, day_key, days_in_month, month_key, month_start, zone_at
 
 KWH = "kWh"
 PLN = "PLN"
@@ -149,6 +149,11 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
         PradHistory(coordinator),
         PradModelVsInvoice(coordinator),
         PradDays(coordinator),
+        PradViewCost(coordinator, "widok_koszt", "widok – koszt", "koszt", with_details=True),
+        PradViewCost(coordinator, "widok_koszt_droga", "widok – koszt (droga)", "koszt_droga"),
+        PradViewCost(coordinator, "widok_koszt_tania", "widok – koszt (tania)", "koszt_tania"),
+        PradViewCost(coordinator, "widok_oplaty_stale", "widok – opłaty stałe", "oplaty_stale"),
+        PradViewDays(coordinator),
     ]
     async_add_entities(entities)
 
@@ -459,6 +464,123 @@ class PradModelVsInvoice(PradEntity, SensorEntity):
         return {"miesiac": None if row is None else row.month}
 
 
+def _day_entry(key: str, c: Counters, weather: dict[str, dict]) -> dict[str, Any]:
+    self_consumption = c.self_consumption()
+    return {
+        "dzien": key,
+        "pobor_droga": _round(c.import_peak),
+        "pobor_tania": _round(c.import_offpeak),
+        "oddanie_droga": _round(c.export_peak),
+        "oddanie_tania": _round(c.export_offpeak),
+        "pv": None if c.pv_brak else _round(c.pv),
+        "autokonsumpcja": None if self_consumption is None else _round(self_consumption),
+        "temp": weather.get(key, {}).get("temp"),
+    }
+
+
+def _selected_month_summary(coordinator: PradCoordinator, now: datetime) -> dict[str, Any]:
+    month = coordinator.selected_view_month(now)
+    current = month_key(now)
+    is_current = month == current
+    state = coordinator.engine.state
+    row = next((r for r in state.history if r.month == month), None)
+    if row is not None:
+        seen: set[str] = set()
+        odbiorniki: list[dict[str, Any]] = []
+        for slug, name in coordinator.consumers.items():
+            seen.add(slug)
+            odbiorniki.append(
+                {
+                    "slug": slug,
+                    "nazwa": name,
+                    "kwh": _round(row.consumers.get(slug, 0.0)),
+                    "godziny_bez_danych": row.consumers_missing.get(slug, 0),
+                }
+            )
+        for slug, val in row.consumers.items():
+            if slug in seen:
+                continue
+            odbiorniki.append(
+                {
+                    "slug": slug,
+                    "nazwa": slug,
+                    "kwh": _round(val),
+                    "godziny_bez_danych": row.consumers_missing.get(slug, 0),
+                }
+            )
+        return {
+            "miesiac": month,
+            "biezacy": is_current,
+            "zamkniety": True,
+            "koszt": float(row.koszt_razem),
+            "koszt_droga": float(row.koszt_droga),
+            "koszt_tania": float(row.koszt_tania),
+            "oplaty_stale": float(row.oplaty_stale),
+            "netto": float(row.koszt_netto),
+            "vat": round(float(row.koszt_razem - row.koszt_netto), 2),
+            "prognoza": None,
+            "faktura": None if row.invoice is None else float(row.invoice),
+            "roznica_faktura": None if row.invoice is None else round(float(row.koszt_razem - row.invoice), 2),
+            "pobor_droga": float(row.pobor_droga),
+            "pobor_tania": float(row.pobor_tania),
+            "oddanie_droga": float(row.oddanie_droga),
+            "oddanie_tania": float(row.oddanie_tania),
+            "produkcja_pv": None if row.produkcja_pv is None else _round(row.produkcja_pv),
+            "zuzycie_domu": None if row.zuzycie_domu is None else _round(row.zuzycie_domu),
+            "autokonsumpcja": None if row.autokonsumpcja is None else _round(row.autokonsumpcja),
+            "reszta": None if row.reszta is None else _round(row.reszta),
+            "odbiorniki": odbiorniki,
+        }
+
+    pricing = coordinator.pricing()
+    before_cross = coordinator.storage_before_cross()
+    snap = coordinator.engine.month_snapshot(month, pricing, before_cross)
+    totals = snap.totals
+    if month in state.pending:
+        counters = state.pending[month].counters
+    else:
+        counters = state.months.get(month) or _empty(coordinator)
+    forecast_snap = (
+        coordinator.engine.forecast_snapshot(now, pricing, before_cross) if is_current else None
+    )
+    pv = counters.pv_value()
+    house = counters.house()
+    self_c = counters.self_consumption()
+    rest = counters.rest()
+    odbiorniki = [
+        {
+            "slug": slug,
+            "nazwa": name,
+            "kwh": _round(counters.consumers.get(slug, 0.0)),
+            "godziny_bez_danych": counters.missing_hours.get(slug, 0),
+        }
+        for slug, name in coordinator.consumers.items()
+    ]
+    return {
+        "miesiac": month,
+        "biezacy": is_current,
+        "zamkniety": False,
+        "koszt": float(totals.gross),
+        "koszt_droga": float(totals.peak_gross),
+        "koszt_tania": float(totals.offpeak_gross),
+        "oplaty_stale": float(totals.fixed_gross),
+        "netto": float(totals.net),
+        "vat": float(totals.vat),
+        "prognoza": None if forecast_snap is None else float(forecast_snap.totals.gross),
+        "faktura": None,
+        "roznica_faktura": None,
+        "pobor_droga": _round(counters.import_peak),
+        "pobor_tania": _round(counters.import_offpeak),
+        "oddanie_droga": _round(counters.export_peak),
+        "oddanie_tania": _round(counters.export_offpeak),
+        "produkcja_pv": None if pv is None else _round(pv),
+        "zuzycie_domu": None if house is None else _round(house),
+        "autokonsumpcja": None if self_c is None else _round(self_c),
+        "reszta": None if rest is None else _round(rest),
+        "odbiorniki": odbiorniki,
+    }
+
+
 class PradDays(PradEntity, SensorEntity):
     """Number of days kept; the `dni` attribute feeds the daily chart."""
 
@@ -476,20 +598,70 @@ class PradDays(PradEntity, SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         state = self.coordinator.engine.state
         keys = sorted(state.days)[-DAYS_SHOWN:]
-        days = []
-        for key in keys:
-            c = state.days[key]
-            self_consumption = c.self_consumption()
-            days.append(
-                {
-                    "dzien": key,
-                    "pobor_droga": _round(c.import_peak),
-                    "pobor_tania": _round(c.import_offpeak),
-                    "oddanie_droga": _round(c.export_peak),
-                    "oddanie_tania": _round(c.export_offpeak),
-                    "pv": None if c.pv_brak else _round(c.pv),
-                    "autokonsumpcja": None if self_consumption is None else _round(self_consumption),
-                    "temp": state.weather.get(key, {}).get("temp"),
-                }
-            )
-        return {"dni": days}
+        return {"dni": [_day_entry(key, state.days[key], state.weather) for key in keys]}
+
+
+class PradViewCost(PradEntity, SensorEntity):
+    """Gross cost component of the month selected in `select.prad_miesiac` (dashboard view)."""
+
+    _unrecorded_attributes = frozenset({"odbiorniki"})
+    _attr_native_unit_of_measurement = PLN
+    _attr_suggested_display_precision = 2
+    _attr_device_class = SensorDeviceClass.MONETARY
+
+    def __init__(
+        self,
+        coordinator: PradCoordinator,
+        key: str,
+        name: str,
+        field: str,
+        *,
+        with_details: bool = False,
+    ) -> None:
+        super().__init__(coordinator, "sensor", key)
+        self._field = field
+        self._with_details = with_details
+        self._attr_name = f"{NAME_PREFIX}{name}"
+
+    @property
+    def native_value(self) -> float:
+        return _selected_month_summary(self.coordinator, dt_util.now())[self._field]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        if not self._with_details:
+            return None
+        summary = _selected_month_summary(self.coordinator, dt_util.now())
+        return {
+            k: v
+            for k, v in summary.items()
+            if k not in ("koszt", "koszt_droga", "koszt_tania", "oplaty_stale")
+        }
+
+
+class PradViewDays(PradEntity, SensorEntity):
+    """Daily breakdown for the month selected in `select.prad_miesiac`."""
+
+    _unrecorded_attributes = frozenset({"dni"})
+    _attr_name = f"{NAME_PREFIX}widok – dni"
+
+    def __init__(self, coordinator: PradCoordinator) -> None:
+        super().__init__(coordinator, "sensor", "widok_dni")
+
+    @property
+    def native_value(self) -> str:
+        return self.coordinator.selected_view_month()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        month = self.coordinator.selected_view_month()
+        state = self.coordinator.engine.state
+        prefix = f"{month}-"
+        keys = sorted(k for k in state.days if k.startswith(prefix))
+        days = [{**_day_entry(key, state.days[key], state.weather), "nr": int(key[8:10])} for key in keys]
+        return {
+            "miesiac": month,
+            "dni_w_miesiacu": days_in_month(month),
+            "liczba_dni": len(days),
+            "dni": days,
+        }

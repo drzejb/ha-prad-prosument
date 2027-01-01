@@ -109,7 +109,7 @@ data:
 
 ## Pulpit
 
-Gotowy pulpit jest w [`dashboards/prad.yaml`](dashboards/prad.yaml): dwie zakładki – **Rachunek** i **Porównania**, jedna kolumna, czytelne na telefonie. Utwórz nowy pulpit → Edytuj → menu → **Edytor surowej konfiguracji** → wklej treść pliku. Wymaga karty ApexCharts Card.
+Gotowy pulpit jest w [`dashboards/prad.yaml`](dashboards/prad.yaml): dwie zakładki – **Rachunek** i **Porównania**, jedna kolumna, czytelne na telefonie. Na górze zakładki **Rachunek** można przełączać miesiąc (`select.prad_miesiac` oraz przyciski `button.prad_miesiac_poprzedni` / `button.prad_miesiac_nastepny`), co przełącza wykresy („Z czego się składa”, „Dzień po dniu”), podsumowanie kosztu/faktury oraz tabelę odbiorników (dane dzienne są przechowywane przez 400 dni). Utwórz nowy pulpit → Edytuj → menu → **Edytor surowej konfiguracji** → wklej treść pliku. Wymaga karty ApexCharts Card.
 
 ## Jak porównać z fakturą
 
